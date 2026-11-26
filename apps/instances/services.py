@@ -69,9 +69,8 @@ def rotate_instance_password(
 
 
 def collect_daily_instance_stats(target_date: date | None = None) -> list[InstanceDailyStat]:
-    """按部门维度与集群维度聚合统计实例数量，并批量幂等写入数据库。"""
+    """按部门维度与集群维度聚合统计实例数量，并在事务内按日幂等落库。"""
     stat_date = target_date or timezone.localdate()
-    now = timezone.now()
 
     dept_rows = list(
         Department.objects.annotate(
@@ -93,61 +92,32 @@ def collect_daily_instance_stats(target_date: date | None = None) -> list[Instan
         ).values("id", "department_id", "total_count", "running_count")
     )
 
-    stat_objects: list[InstanceDailyStat] = []
-    valid_keys: list[str] = []
-
-    for item in dept_rows:
-        key = f"dept:{item['id']}"
-        valid_keys.append(key)
-        stat_objects.append(
-            InstanceDailyStat(
-                stat_date=stat_date,
-                dimension=InstanceDailyStat.StatDimension.DEPARTMENT,
-                stat_key=key,
-                department_id=item["id"],
-                cluster_id=None,
-                instance_count=item["total_count"],
-                running_count=item["running_count"],
-                updated_at=now,
-            )
+    stat_objects: list[InstanceDailyStat] = [
+        InstanceDailyStat(
+            stat_date=stat_date,
+            dimension=InstanceDailyStat.StatDimension.DEPARTMENT,
+            department_id=item["id"],
+            cluster_id=None,
+            instance_count=item["total_count"],
+            running_count=item["running_count"],
         )
-
-    for item in cluster_rows:
-        key = f"cluster:{item['id']}"
-        valid_keys.append(key)
-        stat_objects.append(
-            InstanceDailyStat(
-                stat_date=stat_date,
-                dimension=InstanceDailyStat.StatDimension.CLUSTER,
-                stat_key=key,
-                department_id=item["department_id"],
-                cluster_id=item["id"],
-                instance_count=item["total_count"],
-                running_count=item["running_count"],
-                updated_at=now,
-            )
+        for item in dept_rows
+    ] + [
+        InstanceDailyStat(
+            stat_date=stat_date,
+            dimension=InstanceDailyStat.StatDimension.CLUSTER,
+            department_id=item["department_id"],
+            cluster_id=item["id"],
+            instance_count=item["total_count"],
+            running_count=item["running_count"],
         )
+        for item in cluster_rows
+    ]
 
     with transaction.atomic():
+        InstanceDailyStat.objects.filter(stat_date=stat_date).delete()
         if stat_objects:
-            InstanceDailyStat.objects.bulk_create(
-                stat_objects,
-                update_conflicts=True,
-                unique_fields=["stat_date", "stat_key"],
-                update_fields=[
-                    "dimension",
-                    "department",
-                    "cluster",
-                    "instance_count",
-                    "running_count",
-                    "updated_at",
-                ],
-            )
-            InstanceDailyStat.objects.filter(stat_date=stat_date).exclude(
-                stat_key__in=valid_keys
-            ).delete()
-        else:
-            InstanceDailyStat.objects.filter(stat_date=stat_date).delete()
+            InstanceDailyStat.objects.bulk_create(stat_objects)
 
     records = list(
         InstanceDailyStat.objects.filter(stat_date=stat_date).select_related(

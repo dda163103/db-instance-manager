@@ -403,6 +403,12 @@ class InstanceManagementAPITests(APITestCase):
         self.assertEqual(mysql_stat.instance_count, 3)
         self.assertEqual(mysql_stat.running_count, 2)
 
+        # 验证部门列表聚合计数在多集群+多实例下无 LEFT JOIN 笛卡尔积翻倍
+        dept_b_resp = self.client.get(f"/api/v1/departments/{self.dept_b.id}/")
+        self.assertEqual(dept_b_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(dept_b_resp.data["cluster_count"], 2)
+        self.assertEqual(dept_b_resp.data["instance_count"], 3)
+
     def test_request_timing_middleware_degradation_and_openapi_schema(self):
         resp = self.client.get("/api/v1/departments/")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)

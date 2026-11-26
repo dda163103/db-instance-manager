@@ -43,15 +43,12 @@ def rotate_single_instance_password_task(self, instance_id: int) -> dict:
 
 
 @shared_task(name="apps.instances.tasks.rotate_all_instance_passwords_task")
-def rotate_all_instance_passwords_task(async_fanout: bool = True) -> dict:
-    """每 12 小时全量实例密码轮换调度任务：流式读取主键并扇出派发单实例子任务。"""
+def rotate_all_instance_passwords_task() -> dict:
+    """每 12 小时全量实例密码轮换调度任务：分批读取主键并派发单实例异步任务。"""
     dispatched_count = 0
     id_qs = DatabaseInstance.objects.order_by("id").values_list("id", flat=True)
     for inst_id in id_qs.iterator(chunk_size=500):
-        if async_fanout:
-            rotate_single_instance_password_task.delay(inst_id)
-        else:
-            rotate_single_instance_password_task(inst_id)
+        rotate_single_instance_password_task.delay(inst_id)
         dispatched_count += 1
 
     logger.info("已派发实例密码轮换子任务: 共 %d 个实例", dispatched_count)

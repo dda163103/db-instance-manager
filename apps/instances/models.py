@@ -284,7 +284,6 @@ class InstanceDailyStat(TimeStampedModel):
         default=StatDimension.CLUSTER,
         db_index=True,
     )
-    stat_key = models.CharField("维度唯一键", max_length=64, editable=False)
     department = models.ForeignKey(
         Department,
         verbose_name="部门",
@@ -307,22 +306,10 @@ class InstanceDailyStat(TimeStampedModel):
         verbose_name = "实例每日统计"
         verbose_name_plural = verbose_name
         ordering = ["-stat_date", "dimension", "department_id", "cluster_id"]
-        constraints = [
-            models.UniqueConstraint(
-                fields=["stat_date", "stat_key"],
-                name="uniq_daily_stat_date_key",
-            ),
+        indexes = [
+            models.Index(fields=["stat_date", "dimension"], name="idx_daily_stat_date_dim"),
         ]
 
-    def save(self, *args, **kwargs):
-        if not self.stat_key:
-            if self.dimension == self.StatDimension.DEPARTMENT or self.cluster_id is None:
-                self.dimension = self.StatDimension.DEPARTMENT
-                self.stat_key = f"dept:{self.department_id}"
-            else:
-                self.dimension = self.StatDimension.CLUSTER
-                self.stat_key = f"cluster:{self.cluster_id}"
-        super().save(*args, **kwargs)
-
     def __str__(self) -> str:
-        return f"{self.stat_date} [{self.dimension}] key={self.stat_key} count={self.instance_count}"
+        target = self.cluster_id or self.department_id
+        return f"{self.stat_date} [{self.dimension}:{target}] count={self.instance_count}"

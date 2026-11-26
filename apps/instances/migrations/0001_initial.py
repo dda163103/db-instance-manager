@@ -92,7 +92,6 @@ class Migration(migrations.Migration):
                 ('updated_at', models.DateTimeField(auto_now=True, verbose_name='更新时间')),
                 ('stat_date', models.DateField(db_index=True, verbose_name='统计日期')),
                 ('dimension', models.CharField(choices=[('department', '部门维度'), ('cluster', '集群维度')], db_index=True, default='cluster', max_length=16, verbose_name='统计维度')),
-                ('stat_key', models.CharField(editable=False, max_length=64, verbose_name='维度唯一键')),
                 ('instance_count', models.PositiveIntegerField(default=0, verbose_name='实例总数')),
                 ('running_count', models.PositiveIntegerField(default=0, verbose_name='运行中实例数')),
                 ('cluster', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='daily_stats', to='instances.cluster', verbose_name='集群')),
@@ -131,8 +130,8 @@ class Migration(migrations.Migration):
             model_name='databaseinstance',
             constraint=models.UniqueConstraint(fields=('host', 'port'), name='uniq_db_instance_host_port'),
         ),
-        migrations.AddConstraint(
+        migrations.AddIndex(
             model_name='instancedailystat',
-            constraint=models.UniqueConstraint(fields=('stat_date', 'stat_key'), name='uniq_daily_stat_date_key'),
+            index=models.Index(fields=['stat_date', 'dimension'], name='idx_daily_stat_date_dim'),
         ),
     ]

@@ -1,5 +1,4 @@
-from django.db.models import Count, OuterRef, Subquery
-from django.db.models.functions import Coalesce
+from django.db.models import Count
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
@@ -38,23 +37,11 @@ class DepartmentViewSet(viewsets.ModelViewSet):
     ordering_fields = ["id", "name", "created_at"]
 
     def get_queryset(self):
-        cluster_cnt_sq = (
-            Cluster.objects.filter(department_id=OuterRef("pk"))
-            .values("department_id")
-            .annotate(cnt=Count("id"))
-            .values("cnt")[:1]
-        )
-        instance_cnt_sq = (
-            DatabaseInstance.objects.filter(department_id=OuterRef("pk"))
-            .values("department_id")
-            .annotate(cnt=Count("id"))
-            .values("cnt")[:1]
-        )
         return (
             Department.objects.select_related("parent")
             .annotate(
-                cluster_count=Coalesce(Subquery(cluster_cnt_sq), 0),
-                instance_count=Coalesce(Subquery(instance_cnt_sq), 0),
+                cluster_count=Count("clusters", distinct=True),
+                instance_count=Count("instances", distinct=True),
             )
             .order_by("id")
         )
