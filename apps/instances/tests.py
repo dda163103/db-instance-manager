@@ -1,6 +1,7 @@
 import socket
 import threading
 from unittest.mock import patch
+from celery.exceptions import Retry
 from celery.schedules import crontab
 from cryptography.fernet import Fernet
 from django.conf import settings
@@ -335,6 +336,51 @@ class InstanceManagementAPITests(APITestCase):
         missing_res = rotate_single_instance_password_task(999999)
         self.assertEqual(missing_res["status"], "skipped_missing")
 
+        # 4) 轮换审计查询接口正常返回
+        logs_resp = self.client.get(f"/api/v1/rotation-logs/?instance={inst.id}")
+        self.assertEqual(logs_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(logs_resp.data["count"], 3)
+
+    def test_password_rotation_task_only_logs_failed_on_final_retry(self):
+        inst = DatabaseInstance.objects.create(
+            name="retry-audit-db",
+            cluster=self.cluster_mysql,
+            host="10.20.1.9",
+            port=3306,
+            username="admin",
+        )
+        with patch(
+            "apps.instances.services.encrypt_password",
+            side_effect=RuntimeError("kms timeout"),
+        ):
+            # 中间重试（retries < max_retries）：抛出 Retry 且不写 FAILED 审计
+            with self.assertRaises(Retry):
+                rotate_single_instance_password_task.apply(
+                    args=[inst.id], retries=0, throw=True
+                )
+            self.assertEqual(
+                PasswordRotationLog.objects.filter(
+                    instance=inst,
+                    status=PasswordRotationLog.RotationStatus.FAILED,
+                ).count(),
+                0,
+            )
+
+            # 最终重试耗尽（retries == max_retries）：抛出原异常并写入 1 条 FAILED 审计
+            with self.assertRaises(RuntimeError):
+                rotate_single_instance_password_task.apply(
+                    args=[inst.id],
+                    retries=rotate_single_instance_password_task.max_retries,
+                    throw=True,
+                )
+
+        failed_logs = PasswordRotationLog.objects.filter(
+            instance=inst,
+            status=PasswordRotationLog.RotationStatus.FAILED,
+        )
+        self.assertEqual(failed_logs.count(), 1)
+        self.assertIn("kms timeout", failed_logs.first().error_message)
+
     @override_settings(CELERY_TASK_ALWAYS_EAGER=True)
     def test_daily_midnight_stats_dimensions_and_idempotency(self):
         beat_cfg = settings.CELERY_BEAT_SCHEDULE["collect-daily-instance-stats-midnight"]
@@ -409,6 +455,11 @@ class InstanceManagementAPITests(APITestCase):
         self.assertEqual(dept_b_resp.data["cluster_count"], 2)
         self.assertEqual(dept_b_resp.data["instance_count"], 3)
 
+        # 验证每日统计只读查询接口
+        stats_list_resp = self.client.get("/api/v1/daily-stats/?stat_date=2026-11-26")
+        self.assertEqual(stats_list_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(stats_list_resp.data["count"], 5)
+
     def test_request_timing_middleware_degradation_and_openapi_schema(self):
         resp = self.client.get("/api/v1/departments/")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
@@ -426,6 +477,11 @@ class InstanceManagementAPITests(APITestCase):
             degraded_resp = self.client.get("/api/v1/clusters/")
             self.assertEqual(degraded_resp.status_code, status.HTTP_200_OK)
             self.assertIn("X-Request-Duration-Ms", degraded_resp.headers)
+
+        summary_resp = self.client.get("/api/v1/request-logs/summary/")
+        self.assertEqual(summary_resp.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(summary_resp.data["total_requests"], 1)
+        self.assertIn("avg_duration_ms", summary_resp.data)
 
         schema_resp = self.client.get("/api/schema/")
         self.assertEqual(schema_resp.status_code, status.HTTP_200_OK)
