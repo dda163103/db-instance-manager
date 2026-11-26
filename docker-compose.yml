@@ -1,0 +1,79 @@
+x-app-env: &app-env
+  DJANGO_ENV: "${DJANGO_ENV:-development}"
+  DJANGO_DEBUG: "${DJANGO_DEBUG:-True}"
+  DJANGO_SECRET_KEY: "${DJANGO_SECRET_KEY:-dev-compose-shared-secret-key-2026}"
+  DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS:-*}"
+  INSTANCE_FERNET_KEY: "${INSTANCE_FERNET_KEY:-}"
+  DB_NAME: /app/data/db.sqlite3
+  CELERY_BROKER_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/1
+  TCP_PROBE_DEFAULT_TIMEOUT: "${TCP_PROBE_DEFAULT_TIMEOUT:-3.0}"
+  REQUEST_TIMING_SAVE_DB: "${REQUEST_TIMING_SAVE_DB:-True}"
+
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  migrate:
+    build: .
+    image: db-instance-manager:local
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             python manage.py seed_demo_data"
+    volumes:
+      - sqlite_data:/app/data
+    environment: *app-env
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: "no"
+
+  web:
+    image: db-instance-manager:local
+    command: python manage.py runserver 0.0.0.0:8000 --noreload
+    ports:
+      - "${WEB_PORT:-8000}:8000"
+    volumes:
+      - sqlite_data:/app/data
+    environment: *app-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  celery-worker:
+    image: db-instance-manager:local
+    command: celery -A config worker -l info --concurrency=2
+    volumes:
+      - sqlite_data:/app/data
+    environment: *app-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  celery-beat:
+    image: db-instance-manager:local
+    command: celery -A config beat -l info -s /app/data/celerybeat-schedule
+    volumes:
+      - sqlite_data:/app/data
+    environment: *app-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  sqlite_data:
