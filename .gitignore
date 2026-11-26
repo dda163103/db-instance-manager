@@ -1,0 +1,37 @@
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+*.egg-info/
+dist/
+build/
+
+# Virtual environments & local lockfiles
+.venv/
+venv/
+env/
+uv.lock
+
+# Local environment & runtime data
+.env
+.env.*
+!.env.example
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+data/
+staticfiles/
+celerybeat-schedule*
+logs/
+*.log
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
