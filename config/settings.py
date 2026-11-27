@@ -84,6 +84,7 @@ def _build_database_config() -> dict:
             "NAME": db_name,
             "OPTIONS": {
                 "timeout": 20,
+                "transaction_mode": "IMMEDIATE",
                 "init_command": (
                     "PRAGMA journal_mode=WAL; "
                     "PRAGMA synchronous=NORMAL; "
